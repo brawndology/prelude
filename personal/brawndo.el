@@ -459,3 +459,236 @@
 
 ;; (use-package gcmh
 ;;   :hook (after-init . gcmh-mode)) ;; for startup performance
+
+
+
+
+;; (defun my/cpp-jump-to-module-or-definition ()
+;;   "Jump to `export module <name>;` if point is on an `import` line, else normal go-to-definition."
+;;   (interactive)
+;;   (let ((line (thing-at-point 'line t)))
+;;     (if (and line
+;;              (string-match "^[ \t]*\\(?:export[ \t]+\\)?import[ \t]+\\([a-zA-Z0-9_.:]+\\)[ \t]*;" line))
+;;         (let* ((mod-name (match-string 1 line))
+;;                (root (expand-file-name
+;;                       (or (locate-dominating-file default-directory ".dir-locals.el")
+;;                           (locate-dominating-file default-directory ".git")
+;;                           default-directory)))
+;;                (files (directory-files-recursively
+;;                        root "\\.\\(cppm\\|ixx\\|mpp\\|mxx\\|cc\\|cpp\\|hpp\\)$"))
+;;                (regexp (format "^[ \t]*export[ \t]+module[ \t]+%s[ \t]*;"
+;;                                (regexp-quote mod-name)))
+;;                (target nil))
+;;           (catch 'done
+;;             (dolist (file files)
+;;               (unless (string-match-p "/build/" file)
+;;                 (with-temp-buffer
+;;                   (insert-file-contents file)
+;;                   (goto-char (point-min))
+;;                   (when (re-search-forward regexp nil t)
+;;                     (setq target (cons file (line-number-at-pos)))
+;;                     (throw 'done t))))))
+;;           (if target
+;;               (progn
+;;                 (xref-push-marker-stack)
+;;                 (find-file (car target))
+;;                 (goto-char (point-min))
+;;                 (forward-line (1- (cdr target))))
+;;             (message "Could not find 'export module %s;' in %s" mod-name root)))
+;;       (call-interactively #'xref-find-definitions))))
+
+;; (with-eval-after-load 'lsp-mode
+;;   (define-key lsp-mode-map [remap xref-find-definitions] #'my/cpp-jump-to-module-or-definition)
+;;   (define-key lsp-mode-map [remap lsp-find-definition] #'my/cpp-jump-to-module-or-definition))
+
+
+;; (defun my/cpp-jump-to-module-or-definition ()
+;;   "Jump to `export module <name>;` if point is on an `import` line, else normal go-to-definition."
+;;   (interactive)
+;;   (let ((line (thing-at-point 'line t)))
+;;     (if (and line
+;;              (string-match "^[ \t]*\\(?:export[ \t]+\\)?import[ \t]+\\([a-zA-Z0-9_.:]+\\)[ \t]*;" line))
+;;         (let* ((mod-name (match-string 1 line))
+;;                (root (expand-file-name
+;;                       (or (locate-dominating-file default-directory ".dir-locals.el")
+;;                           (locate-dominating-file default-directory ".git")
+;;                           default-directory)))
+;;                (project-files (directory-files-recursively
+;;                                root "\\.\\(cppm\\|ixx\\|mpp\\|mxx\\|cc\\|cpp\\|hpp\\)$"))
+;;                (std-files (when (file-directory-p "/usr/include/c++/16/bits")
+;;                             (directory-files "/usr/include/c++/16/bits" t "^std\\..*\\.cc$")))
+;;                (files (append project-files std-files))
+;;                (regexp (format "^[ \t]*export[ \t]+module[ \t]+%s[ \t]*;"
+;;                                (regexp-quote mod-name)))
+;;                (target nil))
+;;           (catch 'done
+;;             (dolist (file files)
+;;               (unless (string-match-p "/build/" file)
+;;                 (with-temp-buffer
+;;                   (insert-file-contents file)
+;;                   (goto-char (point-min))
+;;                   (when (re-search-forward regexp nil t)
+;;                     (setq target (cons file (line-number-at-pos)))
+;;                     (throw 'done t))))))
+;;           (if target
+;;               (progn
+;;                 (xref-push-marker-stack)
+;;                 (find-file (car target))
+;;                 (goto-char (point-min))
+;;                 (forward-line (1- (cdr target))))
+;;             (message "Could not find 'export module %s;'" mod-name)))
+;;       (call-interactively #'xref-find-definitions))))
+
+
+
+
+;; (defun my/cpp-jump-to-module-or-definition ()
+;;   "Jump to `export module <name>;` if point is on an `import` line, else normal go-to-definition."
+;;   (interactive)
+;;   (let ((line (thing-at-point 'line t)))
+;;     (if (and line
+;;              (string-match "^[ \t]*\\(?:export[ \t]+\\)?import[ \t]+\\([a-zA-Z0-9_.:]+\\)[ \t]*;" line))
+;;         (let* ((mod-name (match-string 1 line))
+;;                (root (expand-file-name
+;;                       (or (locate-dominating-file default-directory ".dir-locals.el")
+;;                           (locate-dominating-file default-directory ".git")
+;;                           default-directory)))
+;;                (project-files (directory-files-recursively
+;;                                root "\\.\\(cppm\\|ixx\\|mpp\\|mxx\\|cc\\|cpp\\|hpp\\)$"))
+;;                (std-files (when (file-directory-p "/usr/include/c++/16/bits")
+;;                             (directory-files "/usr/include/c++/16/bits" t "^std\\(?:\\..*\\)?\\.cc$")))
+;;                (files (append project-files std-files))
+;;                (regexp (format "^[ \t]*export[ \t]+module[ \t]+%s[ \t]*;"
+;;                                (regexp-quote mod-name)))
+;;                (target nil))
+;;           (catch 'done
+;;             (dolist (file files)
+;;               (unless (string-match-p "/build/" file)
+;;                 (with-temp-buffer
+;;                   (insert-file-contents file)
+;;                   (goto-char (point-min))
+;;                   (when (re-search-forward regexp nil t)
+;;                     (setq target (cons file (line-number-at-pos)))
+;;                     (throw 'done t))))))
+;;           (if target
+;;               (progn
+;;                 (xref-push-marker-stack)
+;;                 (find-file (car target))
+;;                 (goto-char (point-min))
+;;                 (forward-line (1- (cdr target))))
+;;             (message "Could not find 'export module %s;'" mod-name)))
+;;       (call-interactively #'xref-find-definitions))))
+
+
+;; (defun my/cpp-jump-to-module-or-definition ()
+;;   "Jump to `export module <name>;` from `import <name>;` or `module <name>;`, else normal go-to-definition."
+;;   (interactive)
+;;   (let ((line (thing-at-point 'line t)))
+;;     (if (and line
+;;              (string-match "^[ \t]*\\(?:\\(?:export[ \t]+\\)?import\\|module\\)[ \t]+\\([a-zA-Z0-9_.:]+\\)[ \t]*;" line))
+;;         (let* ((mod-name (match-string 1 line))
+;;                (root (expand-file-name
+;;                       (or (locate-dominating-file default-directory ".dir-locals.el")
+;;                           (locate-dominating-file default-directory ".git")
+;;                           default-directory)))
+;;                (project-files (directory-files-recursively
+;;                                root "\\.\\(cppm\\|ixx\\|mpp\\|mxx\\|cc\\|cpp\\|hpp\\)$"))
+;;                (std-files (when (file-directory-p "/usr/include/c++/16/bits")
+;;                             (directory-files "/usr/include/c++/16/bits" t "^std\\(?:\\..*\\)?\\.cc$")))
+;;                (files (append project-files std-files))
+;;                (regexp (format "^[ \t]*export[ \t]+module[ \t]+%s[ \t]*;"
+;;                                (regexp-quote mod-name)))
+;;                (target nil))
+;;           (catch 'done
+;;             (dolist (file files)
+;;               (unless (string-match-p "/build/" file)
+;;                 (with-temp-buffer
+;;                   (insert-file-contents file)
+;;                   (goto-char (point-min))
+;;                   (when (re-search-forward regexp nil t)
+;;                     (setq target (cons file (line-number-at-pos)))
+;;                     (throw 'done t))))))
+;;           (if target
+;;               (progn
+;;                 (xref-push-marker-stack)
+;;                 (find-file (car target))
+;;                 (goto-char (point-min))
+;;                 (forward-line (1- (cdr target))))
+;;             (message "Could not find 'export module %s;'" mod-name)))
+;;       (call-interactively #'xref-find-definitions))))
+
+
+
+
+
+(defun my/cpp--find-std-module-files (root)
+  "Find `std.cc` / `std.compat.cc` dynamically from `compile_commands.json` or system C++ dirs."
+  (let* ((candidates (mapcar (lambda (sub) (expand-file-name sub root))
+                             '("build/Release" "build/Debug" "build" ".")))
+         (existing (seq-filter (lambda (dir)
+                                 (file-exists-p (expand-file-name "compile_commands.json" dir)))
+                               candidates))
+         (sorted (sort existing
+                       (lambda (a b)
+                         (file-newer-than-file-p
+                          (expand-file-name "compile_commands.json" a)
+                          (expand-file-name "compile_commands.json" b)))))
+         (cc-file (when sorted
+                    (expand-file-name "compile_commands.json" (car sorted))))
+         (found nil))
+    (when cc-file
+      (with-temp-buffer
+        (insert-file-contents cc-file)
+        (goto-char (point-min))
+        (while (re-search-forward "\"file\"[ \t]*:[ \t]*\"\\([^\"]+/bits/std\\(?:\\.compat\\)?\\.cc\\)\"" nil t)
+          (let ((path (match-string 1)))
+            (when (file-exists-p path)
+              (push path found))))))
+    (or (nreverse found)
+        ;; Fallback if compile_commands.json doesn't list std.cc: check newest GCC version dir
+        (let ((bits-dirs (sort (append (file-expand-wildcards "/usr/local/include/c++/*/bits")
+                                       (file-expand-wildcards "/usr/include/c++/*/bits"))
+                               #'string>)))
+          (when bits-dirs
+            (directory-files (car bits-dirs) t "^std\\(?:\\..*\\)?\\.cc$"))))))
+
+(defun my/cpp-jump-to-module-or-definition ()
+  "Jump to `export module <name>;` from `import <name>;` or `module <name>;`, else normal go-to-definition."
+  (interactive)
+  (let ((line (thing-at-point 'line t)))
+    (if (and line
+             (string-match "^[ \t]*\\(?:\\(?:export[ \t]+\\)?import\\|module\\)[ \t]+\\([a-zA-Z0-9_.:]+\\)[ \t]*;" line))
+        (let* ((mod-name (match-string 1 line))
+               (root (expand-file-name
+                      (or (locate-dominating-file default-directory ".dir-locals.el")
+                          (locate-dominating-file default-directory ".git")
+                          default-directory)))
+               (project-files (directory-files-recursively
+                               root "\\.\\(cppm\\|ixx\\|mpp\\|mxx\\|cc\\|cpp\\|hpp\\)$"))
+               (std-files (my/cpp--find-std-module-files root))
+               (files (append project-files std-files))
+               (regexp (format "^[ \t]*export[ \t]+module[ \t]+%s[ \t]*;"
+                               (regexp-quote mod-name)))
+               (target nil))
+          (catch 'done
+            (dolist (file files)
+              (unless (string-match-p "/build/" file)
+                (with-temp-buffer
+                  (insert-file-contents file)
+                  (goto-char (point-min))
+                  (when (re-search-forward regexp nil t)
+                    (setq target (cons file (line-number-at-pos)))
+                    (throw 'done t))))))
+          (if target
+              (progn
+                (xref-push-marker-stack)
+                (find-file (car target))
+                (goto-char (point-min))
+                (forward-line (1- (cdr target))))
+            (message "Could not find 'export module %s;'" mod-name)))
+      (call-interactively #'xref-find-definitions))))
+
+
+(with-eval-after-load 'lsp-mode
+  (define-key lsp-mode-map [remap xref-find-definitions] #'my/cpp-jump-to-module-or-definition)
+  (define-key lsp-mode-map [remap lsp-find-definition] #'my/cpp-jump-to-module-or-definition))
