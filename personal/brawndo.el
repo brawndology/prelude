@@ -314,7 +314,8 @@
   ;; XXX ALSO symlinks DON'T work
   (when (eq system-type 'gnu/linux)
     ;; (add-to-list 'lsp-clients-clangd-args "--query-driver=/usr/bin/c++")
-    (add-to-list 'lsp-clients-clangd-args "--query-driver=/home/brawndo/toolchains/gcc-17/bin/g++")
+    ;; (add-to-list 'lsp-clients-clangd-args "--query-driver=/home/brawndo/toolchains/gcc-17/bin/g++")
+    (add-to-list 'lsp-clients-clangd-args "--query-driver=/usr/bin/g++-16")
     )
 
   (when (eq system-type 'darwin)
