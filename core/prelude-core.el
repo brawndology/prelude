@@ -186,6 +186,14 @@ way Emacs started from a terminal does."
     (prelude-recompile-init)
     (message "Update finished. Restart Emacs to complete the process.")))
 
+(defun prelude--package-outdated-p (desc)
+  "Return non-nil if the package archives have a newer version of DESC.
+DESC is the descriptor of an installed package."
+  (let ((available (cadr (assq (package-desc-name desc) package-archive-contents))))
+    (and available
+         (version-list-< (package-desc-version desc)
+                         (package-desc-version available)))))
+
 (defun prelude-update-packages (&optional arg)
   "Update Prelude's packages.
 This covers every package Prelude installs (see `prelude-packages').
@@ -196,9 +204,15 @@ With a prefix ARG updates all installed packages."
     (if arg
         (package-upgrade-all)
       (package-refresh-contents)
+      ;; `package-upgrade' reinstalls a package that's up to date on
+      ;; Emacs 29 and 30, and on Emacs 31 it signals an error for it, and
+      ;; for a package installed from a VCS
       (dolist (package prelude-packages)
-        (when (package-installed-p package)
-          (package-upgrade package))))
+        (let ((desc (cadr (assq package package-alist))))
+          (cond
+           ((null desc))
+           ((package-vc-p desc) (package-vc-upgrade desc))
+           ((prelude--package-outdated-p desc) (package-upgrade package))))))
     (message "Update finished. Restart Emacs to complete the process.")))
 
 (defun prelude-wrap-with (s)
@@ -361,10 +375,13 @@ Meant for `before-save-hook'.  See `prelude-format-on-save-p'."
       (setq eglot-events-buffer-size 0)))                       ; older Eglot
   (setq eglot-extend-to-xref t)
 
-  (define-key eglot-mode-map (kbd "C-c C-l r") #'eglot-rename)
-  (define-key eglot-mode-map (kbd "C-c C-l e") #'eglot-code-actions)
-  (define-key eglot-mode-map (kbd "C-c C-l f") #'eglot-format-buffer)
-  (define-key eglot-mode-map (kbd "C-c C-l o") #'eglot-code-action-organize-imports))
+  ;; not under C-c C-l: C-c followed by a control character belongs to
+  ;; the major modes, and many of them use C-c C-l (e.g. to load the
+  ;; file in a REPL), which a key of Eglot's minor mode would hide
+  (define-key eglot-mode-map (kbd "C-c L r") #'eglot-rename)
+  (define-key eglot-mode-map (kbd "C-c L e") #'eglot-code-actions)
+  (define-key eglot-mode-map (kbd "C-c L f") #'eglot-format-buffer)
+  (define-key eglot-mode-map (kbd "C-c L o") #'eglot-code-action-organize-imports))
 
 (provide 'prelude-core)
 ;;; prelude-core.el ends here

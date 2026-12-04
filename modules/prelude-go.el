@@ -31,6 +31,7 @@
 (require 'prelude-programming)
 
 (defvar go-ts-mode-map)
+(defvar gofmt-command)
 
 ;; go-mode doesn't autoload these, and go-ts-mode buffers need them too
 (autoload 'gofmt "go-mode" nil t)
@@ -49,12 +50,13 @@
              (lambda () (not (derived-mode-p 'go-mode 'go-ts-mode))))
 
 (defun prelude-go--define-keys (map)
-  "Add Prelude's Go key bindings to MAP."
-  (define-key map (kbd "C-c a") 'go-test-current-project) ;; current package, really
-  (define-key map (kbd "C-c m") 'go-test-current-file)
-  (define-key map (kbd "C-c .") 'go-test-current-test)
-  (define-key map (kbd "C-c b") 'go-run)
-  (define-key map (kbd "C-h f") 'godoc-at-point))
+  "Add Prelude's Go key bindings to MAP.
+The test keys are the ones that `go-ts-mode' has had since Emacs 31."
+  (define-key map (kbd "C-c C-t t") #'go-test-current-test)
+  (define-key map (kbd "C-c C-t f") #'go-test-current-file)
+  ;; the current package, really
+  (define-key map (kbd "C-c C-t p") #'go-test-current-project)
+  (define-key map (kbd "C-c C-r") #'go-run))
 
 ;; go-ts-mode has a keymap of its own
 (with-eval-after-load 'go-mode
@@ -68,11 +70,13 @@ Unlike `gofmt-before-save', this works in `go-ts-mode' as well."
   (when (prelude-format-on-save-p)
     (gofmt)))
 
-(defun prelude-go-mode-defaults ()
-  ;; Prefer goimports to gofmt if installed
-  (let ((goimports (executable-find "goimports")))
-    (when goimports
-      (setq gofmt-command goimports)))
+;; Prefer goimports to gofmt if installed
+(let ((goimports (executable-find "goimports")))
+  (when goimports
+    (setq gofmt-command goimports)))
+
+(defun prelude-go-setup ()
+  "Set up a Go buffer."
 
   ;; format before save
   (add-hook 'before-save-hook #'prelude-go-format-buffer nil t)
@@ -83,7 +87,12 @@ Unlike `gofmt-before-save', this works in `go-ts-mode' as well."
   ;; CamelCase aware editing operations
   (subword-mode +1)
 
-  (prelude-lsp-enable))
+  (prelude-lsp-enable)
+  (run-hooks 'prelude-go-mode-hook))
+
+(make-obsolete-variable 'prelude-go-mode-hook
+                        "use `go-mode-hook' and `go-ts-mode-hook' instead."
+                        "2.2.0")
 
 ;; Major mode for Go; also provides gofmt integration.
 ;; go-ts-mode (built-in) is used when the tree-sitter grammar is
@@ -91,16 +100,15 @@ Unlike `gofmt-before-save', this works in `go-ts-mode' as well."
 (use-package go-mode
   :ensure t
   :defer t
-  :bind (:map help-map ("G" . godoc))
-  :hook ((go-mode . (lambda () (run-hooks 'prelude-go-mode-hook)))
-         (go-ts-mode . (lambda () (run-hooks 'prelude-go-mode-hook)))))
+  :bind (:map help-map ("G" . godoc)))
 
-;; Run Go tests from Emacs (C-c a/m/.)
+;; Run Go tests from Emacs (C-c C-t t/f/p)
 (use-package gotest
   :ensure t
   :defer t)
 
-(add-hook 'prelude-go-mode-hook #'prelude-go-mode-defaults)
+(add-hook 'go-mode-hook #'prelude-go-setup -50)
+(add-hook 'go-ts-mode-hook #'prelude-go-setup -50)
 
 (provide 'prelude-go)
 ;;; prelude-go.el ends here

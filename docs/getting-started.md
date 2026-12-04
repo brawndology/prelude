@@ -18,7 +18,9 @@ list of modules, this manual. You can always get back to it with
 
 If you're new to Emacs itself, do the built-in tutorial first
 (<kbd>C-h t</kbd>). Prelude changes a lot of defaults, but the basics
-are the same.
+are the same. If you know Emacs well,
+[Differences from Stock Emacs](differences.md) tells you what's going
+to surprise you.
 
 ## Pick your modules
 
@@ -109,5 +111,7 @@ Emacs afterwards.
 
 ## When something goes wrong
 
-Start with [Troubleshooting](troubleshooting.md) and the [FAQ](faq.md).
-If that doesn't help, see [Support](support.md).
+<kbd>M-x prelude-doctor</kbd> tells you what Prelude is missing on
+your system. Beyond that, start with
+[Troubleshooting](troubleshooting.md) and the [FAQ](faq.md). If that
+doesn't help, see [Support](support.md).
