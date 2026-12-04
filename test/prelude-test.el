@@ -16,23 +16,67 @@
 (defvar go-ts-mode-map)
 
 (declare-function prelude-apheleia-prefer-goimports "prelude-apheleia")
-(declare-function prelude-fsharp-mode-defaults "prelude-fsharp")
+(declare-function prelude-fsharp-setup "prelude-fsharp")
 (declare-function prelude-go-format-buffer "prelude-go")
-(declare-function prelude-go-mode-defaults "prelude-go")
-(declare-function prelude-java-mode-defaults "prelude-java")
-(declare-function prelude-ocaml-mode-defaults "prelude-ocaml")
+(declare-function prelude-go-setup "prelude-go")
+(declare-function prelude-java-setup "prelude-java")
+(declare-function prelude-ocaml-setup "prelude-ocaml")
+(declare-function prelude-prog-setup "prelude-programming")
 (declare-function prelude-racket-enable-input-mode "prelude-racket")
-(declare-function prelude-rust-mode-defaults "prelude-rust")
-(declare-function prelude-sh-mode-defaults "prelude-shell")
+(declare-function prelude-rust-setup "prelude-rust")
+(declare-function prelude-shell-setup "prelude-shell")
 
-(ert-deftest prelude-ocaml-mode-defaults-without-ocaml-eglot ()
+(defvar eglot--managed-mode)
+(defvar ocaml-eglot-mode)
+(defvar python-mode-map)
+
+(ert-deftest prelude-eglot-leaves-c-c-c-l-to-the-major-mode ()
+  "Prelude's Eglot keys used to hide the C-c C-l of the major mode."
+  (require 'eglot)
+  (require 'python)
+  (with-temp-buffer
+    (use-local-map python-mode-map)
+    (setq-local eglot--managed-mode t)
+    (should (eq (key-binding (kbd "C-c C-l")) 'python-shell-send-file))
+    (should (eq (key-binding (kbd "C-c L r")) 'eglot-rename))))
+
+(ert-deftest prelude-ocaml-eglot-keeps-its-c-c-c-l ()
+  "ocaml-eglot's C-c C-l and Prelude's Eglot keys work side by side."
+  (require 'prelude-ocaml)
+  ;; the module sets up ocaml-eglot only for Eglot
+  (skip-unless (and (eq prelude-lsp-client 'eglot)
+                    (require 'eglot nil t)
+                    (require 'ocaml-eglot nil t)))
+  (with-temp-buffer
+    (setq-local eglot--managed-mode t)
+    (setq-local ocaml-eglot-mode t)
+    (should (eq (key-binding (kbd "C-c L r")) 'eglot-rename))
+    (should (eq (key-binding (kbd "C-c C-l")) 'ocaml-eglot-find-definition))
+    (should (eq (key-binding (kbd "C-c C-a")) 'ocaml-eglot-alternate-file))))
+
+(ert-deftest prelude-lsp-mode-leaves-c-c-c-l-to-the-major-mode ()
+  "Prelude's lsp-mode keys are under C-c L, like its Eglot ones."
+  (defvar lsp-keymap-prefix)
+  (defvar lsp-mode-map)
+  (defvar lsp-ui-mode-map)
+  (skip-unless (eq prelude-lsp-client 'lsp-mode))
+  (require 'prelude-lsp-mode)
+  (require 'lsp-mode)
+  (require 'lsp-ui)
+  (should (equal lsp-keymap-prefix "C-c L"))
+  (should (keymapp (lookup-key lsp-mode-map (kbd "C-c L"))))
+  (should (eq (lookup-key lsp-ui-mode-map (kbd "C-c L r")) 'lsp-rename))
+  (dolist (map (list lsp-mode-map lsp-ui-mode-map))
+    (should-not (lookup-key map (kbd "C-c C-l")))))
+
+(ert-deftest prelude-ocaml-setup-without-ocaml-eglot ()
   "The OCaml mode hook shouldn't fail when ocaml-eglot isn't installed."
   (require 'prelude-ocaml)
   (let ((prelude-lsp-client 'eglot))
     (cl-letf (((symbol-function 'ocaml-eglot-mode) nil)
               ((symbol-function 'prelude-lsp-enable) #'ignore))
       (with-temp-buffer
-        (prelude-ocaml-mode-defaults)))))
+        (prelude-ocaml-setup)))))
 
 (defmacro prelude-test-with-stale-archives (&rest body)
   "Run BODY with package installs failing until the archives are refreshed.
@@ -103,14 +147,20 @@ The calls made to both are recorded in order in `calls'."
         (should (equal calls '((install foo))))
         (should enabled)))))
 
-(defvar prelude-ruby-mode-hook)
-
-(ert-deftest prelude-module-keeps-user-mode-hook-functions ()
-  "Loading a module doesn't drop functions already on its mode hook."
-  (let ((prelude-ruby-mode-hook (list #'ignore)))
-    (load "prelude-ruby" nil t)
-    (should (memq #'ignore prelude-ruby-mode-hook))
-    (should (memq #'prelude-ruby-mode-defaults prelude-ruby-mode-hook))))
+(ert-deftest prelude-obsolete-mode-hooks-still-run ()
+  "The functions on an obsolete hook run after Prelude's setup."
+  (require 'prelude-ruby)
+  (should (get 'prelude-ruby-mode-hook 'byte-obsolete-variable))
+  (let* ((subword nil)
+         (record (lambda () (setq subword (bound-and-true-p subword-mode)))))
+    (add-hook 'prelude-ruby-mode-hook record)
+    (unwind-protect
+        (cl-letf (((symbol-function 'prelude-lsp-enable) #'ignore)
+                  ((symbol-function 'inf-ruby-minor-mode) #'ignore))
+          (with-temp-buffer
+            (run-hooks 'ruby-mode-hook))
+          (should subword))
+      (remove-hook 'prelude-ruby-mode-hook record))))
 
 (ert-deftest prelude-racket-input-mode-falls-back-on-older-racket-mode ()
   "Older racket-mode versions only have `racket-unicode-input-method-enable'."
@@ -172,6 +222,60 @@ Whether Prelude got recompiled is recorded in `recompiled'."
       (prelude-update)
       (should recompiled)
       (should (equal default-directory "/tmp/")))))
+
+(ert-deftest prelude-update-packages-skips-up-to-date-packages ()
+  "Only the packages with a newer version in the archives get upgraded.
+On Emacs 31 `package-upgrade' signals an error for the others, and for
+the packages installed from a VCS."
+  (let* ((outdated (package-desc-create :name 'outdated :version '(1)))
+         (current (package-desc-create :name 'current :version '(1)))
+         (checkout (package-desc-create :name 'checkout :version '(1) :kind 'vc))
+         (package-alist `((outdated ,outdated) (current ,current) (checkout ,checkout)))
+         (package-archive-contents
+          `((outdated ,(package-desc-create :name 'outdated :version '(2)))
+            (current ,current)
+            (checkout ,(package-desc-create :name 'checkout :version '(2)))))
+         (prelude-packages '(outdated current checkout not-installed))
+         (upgraded nil))
+    (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t))
+              ((symbol-function 'package-refresh-contents) #'ignore)
+              ((symbol-function 'package-upgrade)
+               (lambda (package) (push package upgraded)))
+              ((symbol-function 'package-vc-upgrade)
+               (lambda (desc) (push (list 'vc (package-desc-name desc)) upgraded))))
+      (prelude-update-packages))
+    (should (equal (reverse upgraded) '(outdated (vc checkout))))))
+
+(ert-deftest prelude-dirs-are-trusted ()
+  "Emacs 30+ keeps Flycheck from checking Emacs Lisp it doesn't trust."
+  (skip-unless (boundp 'trusted-content))
+  (dolist (dir (list prelude-core-dir prelude-modules-dir prelude-personal-dir))
+    (with-temp-buffer
+      (setq buffer-file-name (expand-file-name "my-config.el" dir)
+            buffer-file-truename (abbreviate-file-name
+                                  (file-truename buffer-file-name)))
+      (should (trusted-content-p)))))
+
+(ert-deftest prelude-package-install-keeps-only-errors ()
+  "Installing at startup used to pop up the byte compiler's warnings."
+  (let ((delayed-warnings-list '((prelude "kept"))))
+    (cl-letf (((symbol-function 'package-install)
+               (lambda (_package)
+                 (delay-warning 'bytecomp "obsolete function")
+                 (delay-warning 'bytecomp "broken" :error))))
+      (prelude-package-install 'foo))
+    (should (equal (mapcar #'cadr delayed-warnings-list) '("broken" "kept")))))
+
+(ert-deftest prelude-package-install-keeps-errors-of-failed-installs ()
+  "The errors that explain a failed install aren't dropped."
+  (let ((delayed-warnings-list nil)
+        (prelude--package-archives-refreshed t))
+    (cl-letf (((symbol-function 'package-install)
+               (lambda (_package)
+                 (delay-warning 'bytecomp "broken" :error)
+                 (error "Install failed"))))
+      (should-error (prelude-package-install 'foo)))
+    (should (equal (mapcar #'cadr delayed-warnings-list) '("broken")))))
 
 (ert-deftest prelude-operate-on-number-keys-repeat ()
   "After \\`C-c .' the operator keys keep working without the prefix."
@@ -468,15 +572,15 @@ answered with `answer'."
     (cl-letf (((symbol-function 'eglot-java-mode)
                (lambda (&rest _) (push buffer-file-name started))))
       (with-temp-buffer
-        (prelude-java-mode-defaults)
+        (prelude-java-setup)
         (should-not started)
         (setq buffer-file-name "/nonexistent/Prelude.java")
         (unwind-protect
-            (prelude-java-mode-defaults)
+            (prelude-java-setup)
           (setq buffer-file-name nil))
         (should (equal started '("/nonexistent/Prelude.java")))))))
 
-(ert-deftest prelude-java-mode-defaults-without-eglot-java ()
+(ert-deftest prelude-java-setup-without-eglot-java ()
   "The Java mode hook shouldn't fail when eglot-java isn't installed."
   (require 'prelude-java)
   (let ((prelude-lsp-client 'eglot))
@@ -484,7 +588,7 @@ answered with `answer'."
       (with-temp-buffer
         (setq buffer-file-name "/nonexistent/Prelude.java")
         (unwind-protect
-            (prelude-java-mode-defaults)
+            (prelude-java-setup)
           (setq buffer-file-name nil))))))
 
 (defvar eglot-java-mode-map)
@@ -499,7 +603,7 @@ answered with `answer'."
   (let ((prelude-lsp-client 'lsp-mode))
     (cl-letf (((symbol-function 'prelude-lsp-enable) #'ignore))
       (with-temp-buffer
-        (prelude-java-mode-defaults)
+        (prelude-java-setup)
         (should (eq (local-key-binding (kbd "C-c C-t")) 'dap-java-run-test-method))
         (should (eq (local-key-binding (kbd "C-c C-r")) 'dap-java-debug))))))
 
@@ -611,13 +715,17 @@ whether Eglot got started and what was reported."
       (should (equal (prelude-test--lsp-enable '((prelude-test-mode "server")))
                      '(t nil))))))
 
-(ert-deftest prelude-flycheck-eglot-works-with-the-eglot-of-emacs-29 ()
-  "flycheck-eglot needs a function that Eglot has had only since Emacs 30."
+(ert-deftest prelude-eglot-diagnostics-go-through-flycheck ()
+  "With Flycheck's own Eglot support, not with the flycheck-eglot package."
   (require 'prelude-programming)
-  (require 'eglot)
   (when (eq prelude-lsp-client 'eglot)
-    (should (featurep 'flycheck-eglot))
-    (should (fboundp 'eglot-server-capable))))
+    (should (bound-and-true-p global-flycheck-eglot-mode))
+    (should (flycheck-valid-checker-p 'eglot-check))
+    (should (equal (file-name-base (symbol-file 'flycheck-eglot-mode 'defun))
+                   "flycheck"))
+    (should-not (featurep 'flycheck-eglot))
+    (require 'eglot)
+    (should (memq 'flycheck-eglot--managed-mode-update eglot-managed-mode-hook))))
 
 (ert-deftest prelude-lsp-enable-needs-a-file ()
   (let ((prelude-lsp-client 'eglot))
@@ -708,6 +816,102 @@ doesn't follow."
                   (string-prefix-p "prelude-treesit-"
                                    (symbol-name (alist-get mode major-mode-remap-alist))))))))
 
+;;; C and C++
+
+(defvar c-ts-mode-indent-style)
+(defvar subword-mode)
+(defvar c-indentation-style)
+(defvar c-basic-offset)
+
+(defconst prelude-test--c-source
+  "int main(void)\n{\nif (x) {\nfoo();\n}\nreturn 0;\n}\n"
+  "Some C code, without any indentation.")
+
+(defconst prelude-test--c-k&r
+  "int main(void)\n{\n    if (x) {\n        foo();\n    }\n    return 0;\n}\n"
+  "`prelude-test--c-source' indented in the K&R style, with 4 spaces.")
+
+(defconst prelude-test--c-brace-source
+  "int main(void)\n{\nif (x)\n{\nfoo();\n}\n}\n"
+  "C code with a brace on a line of its own, without any indentation.")
+
+(defconst prelude-test--c-brace-k&r
+  "int main(void)\n{\n    if (x)\n    {\n        foo();\n    }\n}\n"
+  "`prelude-test--c-brace-source' in the K&R style (GNU would indent the brace).")
+
+(defun prelude-test--indent-c (mode &optional source)
+  "Return SOURCE (`prelude-test--c-source' by default) indented by MODE."
+  (with-temp-buffer
+    (insert (or source prelude-test--c-source))
+    (funcall mode)
+    (indent-region (point-min) (point-max))
+    (buffer-string)))
+
+(ert-deftest prelude-c-uses-the-k&r-style-with-4-spaces ()
+  "From the first buffer on, whatever the order the modes are used in."
+  (require 'prelude-c)
+  (should (equal (prelude-test--indent-c 'c-mode) prelude-test--c-k&r))
+  (should (equal (prelude-test--indent-c 'c-mode prelude-test--c-brace-source)
+                 prelude-test--c-brace-k&r))
+  (should (equal (prelude-test--indent-c 'c++-mode) prelude-test--c-k&r))
+  (with-temp-buffer
+    (c-mode)
+    (should (equal c-indentation-style "prelude"))
+    (should (= c-basic-offset 4)))
+  (require 'c-ts-mode)
+  (should (eq c-ts-mode-indent-style 'k&r))
+  (should (= (default-value (indirect-variable 'c-ts-mode-indent-offset)) 4))
+  (when (treesit-ready-p 'c t)
+    (let ((prelude-treesit-auto-install nil))
+      (should (equal (prelude-test--indent-c 'c-ts-mode) prelude-test--c-k&r)))))
+
+(define-obsolete-variable-alias 'prelude-test-c-old-option 'prelude-test-c-option "0")
+
+(defcustom prelude-test-c-option 2
+  "An option for testing `prelude-c--set-default'."
+  :type 'natnum
+  :group 'prelude)
+
+(ert-deftest prelude-c-styles-give-way-to-the-users-settings ()
+  "Prelude's style only replaces Emacs's defaults (also through an alias)."
+  (require 'prelude-c)
+  (unwind-protect
+      (progn
+        (prelude-c--set-default 'prelude-test-c-old-option 4)
+        (should (= prelude-test-c-option 4))
+        ;; e.g. set in personal/preload or saved with Customize
+        (setq prelude-test-c-option 8)
+        (prelude-c--set-default 'prelude-test-c-old-option 4)
+        (should (= prelude-test-c-option 8)))
+    (setq prelude-test-c-option 2)))
+
+(ert-deftest prelude-c-setup-runs-ahead-of-the-users-hooks ()
+  "A function added to `c-mode-hook' can undo what Prelude did."
+  (require 'prelude-c)
+  (let* ((subword nil)
+         (record (lambda () (setq subword subword-mode))))
+    (add-hook 'c-mode-hook record)
+    (unwind-protect
+        (cl-letf (((symbol-function 'prelude-lsp-enable) #'ignore))
+          (with-temp-buffer
+            (c-mode))
+          (should subword))
+      (remove-hook 'c-mode-hook record))))
+
+(ert-deftest prelude-c-leaves-the-other-cc-modes-alone ()
+  "Java gets its usual style, and none of the C setup (LSP included)."
+  (require 'prelude-c)
+  (let ((ran nil))
+    (cl-letf (((symbol-function 'prelude-c-setup)
+               (lambda () (setq ran t))))
+      (with-temp-buffer
+        (java-mode)
+        (should (equal c-indentation-style "java"))
+        (should-not ran))
+      (with-temp-buffer
+        (c-mode)
+        (should ran)))))
+
 (ert-deftest prelude-elixir-sets-up-heex-templates-where-possible ()
   "HEEx templates use the built-in mode of Emacs 30+, and nothing gets installed."
   (require 'prelude-elixir)
@@ -743,48 +947,160 @@ doesn't follow."
                  (lambda (&optional quiet) (push (if quiet 'quiet t) calls))))
         (with-temp-buffer
           (setq-local sh-shell shell)
-          (prelude-sh-mode-defaults)
+          (prelude-shell-setup)
           (should (equal calls expected)))))))
 
-(ert-deftest prelude-prog-mode-hook-runs-once ()
-  "Modules don't run the hook themselves in modes derived from `prog-mode'."
+(ert-deftest prelude-prog-setup-runs-once ()
+  "Modules don't run it themselves in modes derived from `prog-mode'."
   (dolist (module '(prelude-css prelude-web))
     (require module))
-  (let* ((runs 0)
-         (count (lambda () (setq runs (1+ runs)))))
-    (add-hook 'prelude-prog-mode-hook count)
-    (unwind-protect
-        (cl-letf (((symbol-function 'prelude-lsp-enable) #'ignore))
-          (dolist (mode '(css-mode web-mode))
-            (setq runs 0)
+  (let ((runs 0))
+    (cl-letf (((symbol-function 'prelude-prog-setup) (lambda () (setq runs (1+ runs))))
+              ((symbol-function 'prelude-lsp-enable) #'ignore))
+      (dolist (mode '(css-mode web-mode))
+        (setq runs 0)
+        (with-temp-buffer
+          (funcall mode))
+        (should (= runs 1))))))
+
+(defconst prelude-test--setups
+  '((prelude-programming prelude-prog-setup prog-mode-hook)
+    (prelude-programming prelude-makefile-setup makefile-mode-hook)
+    (prelude-c prelude-c-setup
+               c-mode-hook c++-mode-hook objc-mode-hook c-ts-mode-hook c++-ts-mode-hook)
+    (prelude-clojure prelude-clojure-setup clojure-mode-hook clojure-ts-mode-hook)
+    (prelude-clojure prelude-cider-repl-setup cider-repl-mode-hook)
+    (prelude-common-lisp prelude-lisp-coding-setup lisp-mode-hook)
+    (prelude-common-lisp prelude-slime-repl-setup slime-repl-mode-hook)
+    (prelude-csharp prelude-csharp-setup csharp-mode-hook csharp-ts-mode-hook)
+    (prelude-css prelude-css-setup css-mode-hook css-ts-mode-hook)
+    (prelude-dart prelude-dart-setup dart-mode-hook)
+    (prelude-elixir prelude-elixir-setup elixir-mode-hook elixir-ts-mode-hook)
+    (prelude-emacs-lisp prelude-emacs-lisp-setup emacs-lisp-mode-hook)
+    (prelude-emacs-lisp prelude-ielm-setup ielm-mode-hook)
+    (prelude-erlang prelude-erlang-setup erlang-mode-hook)
+    (prelude-fsharp prelude-fsharp-setup fsharp-mode-hook)
+    (prelude-go prelude-go-setup go-mode-hook go-ts-mode-hook)
+    (prelude-haskell prelude-haskell-setup haskell-mode-hook)
+    (prelude-java prelude-java-setup java-mode-hook java-ts-mode-hook)
+    (prelude-js prelude-js-setup js-mode-hook js-ts-mode-hook)
+    (prelude-js prelude-json-setup js-json-mode-hook json-ts-mode-hook)
+    (prelude-julia prelude-julia-setup julia-mode-hook)
+    (prelude-kotlin prelude-kotlin-setup kotlin-mode-hook)
+    (prelude-latex prelude-latex-setup LaTeX-mode-hook)
+    (prelude-lua prelude-lua-setup lua-mode-hook)
+    (prelude-nix prelude-nix-setup nix-mode-hook)
+    (prelude-ocaml prelude-ocaml-setup neocaml-base-mode-hook)
+    (prelude-org prelude-org-setup org-mode-hook)
+    (prelude-perl prelude-perl-setup cperl-mode-hook)
+    (prelude-php prelude-php-setup php-mode-hook php-ts-mode-hook)
+    (prelude-python prelude-python-setup python-mode-hook python-ts-mode-hook)
+    (prelude-r prelude-r-setup ess-r-mode-hook)
+    (prelude-racket prelude-racket-setup racket-mode-hook)
+    (prelude-ruby prelude-ruby-setup ruby-mode-hook ruby-ts-mode-hook)
+    (prelude-rust prelude-rust-setup rust-ts-mode-hook)
+    (prelude-rust prelude-rust-fallback-setup rust-mode-hook)
+    (prelude-scala prelude-scala-setup scala-mode-hook)
+    (prelude-scheme prelude-scheme-setup scheme-mode-hook)
+    (prelude-scss prelude-scss-setup scss-mode-hook)
+    (prelude-shell prelude-shell-setup sh-mode-hook bash-ts-mode-hook)
+    (prelude-sql prelude-sql-setup sql-mode-hook)
+    (prelude-sql prelude-sql-interactive-setup sql-interactive-mode-hook)
+    (prelude-swift prelude-swift-setup swift-ts-mode-hook)
+    (prelude-terraform prelude-terraform-setup terraform-mode-hook)
+    (prelude-ts prelude-typescript-setup
+                typescript-ts-mode-hook tsx-ts-mode-hook typescript-mode-hook)
+    (prelude-web prelude-web-setup web-mode-hook)
+    (prelude-xml prelude-xml-setup nxml-mode-hook)
+    (prelude-yaml prelude-yaml-setup yaml-mode-hook yaml-ts-mode-hook)
+    (prelude-zig prelude-zig-setup zig-mode-hook))
+  "The setup functions of the modules, with the hooks they go on.")
+
+(defun prelude-test--personal-setup ()
+  "Stand in for a function that personal config adds to a mode hook.")
+
+(ert-deftest prelude-modules-set-up-their-modes-ahead-of-personal-config ()
+  "Every setup is on the hooks of its modes, ahead of the functions
+that personal config adds to them, which get the last word."
+  (let ((wrong nil))
+    (pcase-dolist (`(,module ,setup . ,hooks) prelude-test--setups)
+      (require module)
+      (dolist (hook hooks)
+        (add-hook hook #'prelude-test--personal-setup)
+        (let ((functions (default-value hook)))
+          (unless (< (or (cl-position setup functions) most-positive-fixnum)
+                     (cl-position #'prelude-test--personal-setup functions))
+            (push (cons hook setup) wrong)))
+        (remove-hook hook #'prelude-test--personal-setup)))
+    (should-not wrong)))
+
+(ert-deftest prelude-setups-leave-global-options-to-personal-config ()
+  "What a personal config sets isn't undone whenever a buffer is opened."
+  (pcase-dolist (`(,module ,setup ,variable)
+                 '((prelude-erlang prelude-erlang-setup erlang-compile-function)
+                   (prelude-fsharp prelude-fsharp-setup inferior-fsharp-program)
+                   (prelude-go prelude-go-setup gofmt-command)
+                   (prelude-perl prelude-perl-setup cperl-indent-level)
+                   (prelude-ruby prelude-ruby-setup ruby-insert-encoding-magic-comment)))
+    (require module)
+    (let ((bound (default-boundp variable))
+          (value (and (default-boundp variable) (default-value variable))))
+      (set-default variable 'prelude-test-value)
+      (unwind-protect
+          (cl-letf (((symbol-function 'prelude-lsp-enable) #'ignore)
+                    ((symbol-function 'inf-ruby-minor-mode) #'ignore))
             (with-temp-buffer
-              (funcall mode))
-            (should (= runs 1))))
-      (remove-hook 'prelude-prog-mode-hook count))))
+              (funcall setup))
+            (should (eq (default-value variable) 'prelude-test-value)))
+        (if bound
+            (set-default variable value)
+          (makunbound variable))))))
 
-(defun prelude-test--hook-runs-p (mode-hook prelude-hook)
-  "Return non-nil if running MODE-HOOK runs PRELUDE-HOOK."
-  (let* ((ran nil)
-         (record (lambda () (setq ran t))))
-    (add-hook prelude-hook record)
-    (unwind-protect
-        (cl-letf (((symbol-function 'prelude-lsp-enable) #'ignore))
-          (with-temp-buffer
-            (run-hooks mode-hook)))
-      (remove-hook prelude-hook record))
-    ran))
+(ert-deftest prelude-dart-setup-needs-no-lsp-dart ()
+  "With lsp-mode, the first Dart buffer used to fail: lsp-dart wasn't loaded yet."
+  (require 'prelude-dart)
+  (let ((prelude-lsp-client 'lsp-mode))
+    (cl-letf (((symbol-value 'features) (remq 'lsp-dart features))
+              ((symbol-function 'prelude-lsp-enable) #'ignore))
+      (with-temp-buffer
+        (prelude-dart-setup)
+        (should subword-mode)))))
 
-(ert-deftest prelude-modules-run-their-hook-from-every-mode-they-set-up ()
-  (dolist (module '(prelude-ocaml prelude-scss prelude-ts))
-    (require module))
-  (pcase-dolist (`(,mode-hook . ,prelude-hook)
-                 '((neocaml-base-mode-hook . prelude-ocaml-mode-hook)
-                   (scss-mode-hook . prelude-scss-mode-hook)
-                   (typescript-ts-mode-hook . prelude-ts-mode-hook)
-                   (tsx-ts-mode-hook . prelude-ts-mode-hook)
-                   (typescript-mode-hook . prelude-ts-mode-hook)))
-    (should (prelude-test--hook-runs-p mode-hook prelude-hook)))
-  (should (memq 'prelude-ocaml-mode-defaults (symbol-value 'prelude-ocaml-mode-hook))))
+(ert-deftest prelude-modules-set-no-options-after-other-packages ()
+  "`use-package' runs `:custom' and `:init' only after the packages in `:after'.
+That's usually after the personal config, whose settings they'd undo."
+  (let ((wrong nil))
+    (dolist (file (directory-files prelude-modules-dir t "\\.el\\'"))
+      (with-temp-buffer
+        (insert-file-contents file)
+        (condition-case nil
+            (while t
+              (dolist (form (prelude-test--use-package-forms (read (current-buffer))))
+                (when (and (memq :after form)
+                           (or (memq :custom form) (memq :init form)))
+                  (push (list (file-name-nondirectory file) (cadr form)) wrong))))
+          (end-of-file nil))))
+    (should-not wrong)))
+
+(ert-deftest prelude-puts-no-lambdas-on-hooks ()
+  "A named function on a hook can be removed, and says what it is."
+  (should-not
+   (seq-filter (lambda (file)
+                 ;; (add-hook 'some-hook (lambda ...)) or :hook (mode . (lambda ...))
+                 (string-match-p "\\(?:(add-hook [^ \t\n]+[ \t\n]+\\(?:#'\\)?\\|\\.[ \t\n]+\\)(lambda"
+                                 (prelude-test--file-string file)))
+               (append (mapcar (lambda (file) (expand-file-name file prelude-dir))
+                               '("init.el" "early-init.el"))
+                       (directory-files (expand-file-name "core" prelude-dir) t "\\.el\\'")
+                       (directory-files (expand-file-name "modules" prelude-dir) t "\\.el\\'")))))
+
+(ert-deftest prelude-savehist-saves-a-plain-kill-ring ()
+  "Savehist gets only strings without text properties from the kill ring."
+  (should (memq #'prelude-strip-kill-ring savehist-save-hook))
+  (let ((kill-ring (list (propertize "foo" 'face 'bold) 42 "bar")))
+    (prelude-strip-kill-ring)
+    (should (equal kill-ring '("foo" "bar")))
+    (should-not (text-properties-at 0 (car kill-ring)))))
 
 (ert-deftest prelude-scss-uses-the-built-in-mode ()
   "SCSS files open in the `scss-mode' that comes with Emacs.
@@ -800,7 +1116,7 @@ to load and would leave them in `fundamental-mode'."
       ;; the CSS defaults
       (should (bound-and-true-p rainbow-mode)))))
 
-(ert-deftest prelude-fsharp-mode-defaults-without-eglot-fsharp ()
+(ert-deftest prelude-fsharp-setup-without-eglot-fsharp ()
   "The F# mode hook shouldn't fail when eglot-fsharp isn't installed."
   (require 'prelude-fsharp)
   (let ((prelude-lsp-client 'eglot)
@@ -809,7 +1125,7 @@ to load and would leave them in `fundamental-mode'."
     (cl-letf (((symbol-value 'features) (remq 'eglot-fsharp features))
               ((symbol-function 'prelude-lsp-enable) #'ignore))
       (with-temp-buffer
-        (prelude-fsharp-mode-defaults)
+        (prelude-fsharp-setup)
         (should subword-mode)))))
 
 (ert-deftest prelude-terraform-sets-up-terraform-files ()
@@ -907,6 +1223,15 @@ to load and would leave them in `fundamental-mode'."
             (set-buffer-modified-p nil)))
       (delete-file file))))
 
+;;; Key bindings of the modules
+
+(ert-deftest prelude-org-binds-only-the-keys-the-org-manual-suggests ()
+  (require 'prelude-org)
+  (should (eq (lookup-key global-map (kbd "C-c l")) 'org-store-link))
+  (should (eq (lookup-key global-map (kbd "C-c a")) 'org-agenda))
+  (should (eq (lookup-key global-map (kbd "C-c c")) 'org-capture))
+  (should-not (eq (lookup-key global-map (kbd "C-c b")) 'org-switchb)))
+
 (ert-deftest prelude-go-works-the-same-in-both-go-modes ()
   "The key bindings, formatting and super-save setup don't depend on the mode."
   (require 'prelude-go)
@@ -915,15 +1240,20 @@ to load and would leave them in `fundamental-mode'."
   (require 'go-mode)
   (require 'go-ts-mode)
   (dolist (map (list go-mode-map go-ts-mode-map))
-    (should (eq (lookup-key map (kbd "C-c a")) 'go-test-current-project))
-    (should (eq (lookup-key map (kbd "C-c .")) 'go-test-current-test))
-    (should (eq (lookup-key map (kbd "C-c b")) 'go-run)))
+    (should (eq (lookup-key map (kbd "C-c C-t t")) 'go-test-current-test))
+    (should (eq (lookup-key map (kbd "C-c C-t f")) 'go-test-current-file))
+    (should (eq (lookup-key map (kbd "C-c C-t p")) 'go-test-current-project))
+    (should (eq (lookup-key map (kbd "C-c C-r")) 'go-run))
+    ;; nothing in the way of the user's own keys, of Prelude's global
+    ;; ones (C-c . is for operating on numbers) and of the help commands
+    (dolist (key '("C-c a" "C-c b" "C-c m" "C-c ." "C-h f"))
+      (should-not (commandp (lookup-key map (kbd key))))))
   (dolist (mode '(go-mode go-ts-mode))
     (should-not (prelude-test--super-save-p mode)))
   (should (prelude-test--super-save-p 'fundamental-mode))
   (with-temp-buffer
     (cl-letf (((symbol-function 'prelude-lsp-enable) #'ignore))
-      (prelude-go-mode-defaults))
+      (prelude-go-setup))
     (should (memq 'prelude-go-format-buffer before-save-hook))))
 
 (ert-deftest prelude-rust-formats-on-save-and-leaves-global-hooks-alone ()
@@ -932,7 +1262,8 @@ to load and would leave them in `fundamental-mode'."
   (let ((after-save (default-value 'after-save-hook)))
     (with-temp-buffer
       (cl-letf (((symbol-function 'prelude-lsp-enable) #'ignore))
-        (prelude-rust-mode-defaults))
+        (prelude-rust-setup))
+      (should cargo-minor-mode)
       (should (memq 'prelude-lsp-format-on-save before-save-hook)))
     (should (memq 'prelude-make-script-executable after-save))
     (should (equal (default-value 'after-save-hook) after-save))))
@@ -985,6 +1316,43 @@ to load and would leave them in `fundamental-mode'."
               (setq prelude-welcome--startup-done t)
               (should (eq (prelude-welcome--initial-buffer) 'welcome)))
           (setq buffer-file-name nil))))))
+
+(defmacro prelude-test--with-welcome-screen (&rest body)
+  "Render the welcome screen, run BODY in its buffer, then kill it."
+  (declare (indent 0))
+  `(unwind-protect
+       (with-current-buffer (prelude-welcome--render)
+         ,@body)
+     (when (get-buffer prelude-welcome-buffer-name)
+       (kill-buffer prelude-welcome-buffer-name))))
+
+(ert-deftest prelude-welcome-screen-has-no-line-numbers ()
+  "The welcome screen keeps the line numbers of `prelude-ui' out."
+  (let ((global-on global-display-line-numbers-mode))
+    (unwind-protect
+        (progn
+          (global-display-line-numbers-mode 1)
+          (prelude-test--with-welcome-screen
+            (should-not display-line-numbers-mode)))
+      (global-display-line-numbers-mode (if global-on 1 -1)))))
+
+(ert-deftest prelude-welcome-screen-lists-the-known-projects ()
+  "The known projects get listed before anything asked Projectile for them.
+Projectile reads them from its file only when they're first needed."
+  (require 'projectile)
+  (let* ((file (make-temp-file "prelude-projects"))
+         (projectile-known-projects-file file)
+         (projectile-known-projects nil)
+         (projectile-known-projects-on-file nil))
+    (unwind-protect
+        (progn
+          (with-temp-file file (prin1 '("~/projects/prelude/" "~/projects/projectile/") (current-buffer)))
+          (prelude-test--with-welcome-screen
+            (goto-char (point-min))
+            (should (search-forward "Projects" nil t))
+            (should (search-forward "~/projects/prelude/" nil t))
+            (should (search-forward "~/projects/projectile/" nil t))))
+      (delete-file file))))
 
 (ert-deftest prelude-auto-install-leaves-other-files-alone ()
   (cl-flet ((packages-for (file)
@@ -1211,6 +1579,24 @@ Checks every row of the form <kbd>KEY</kbd> | `COMMAND` | ..."
   "Return the names of all modules, without the \"prelude-\" prefix."
   (mapcar (lambda (file) (string-remove-prefix "prelude-" (file-name-base file)))
           (directory-files prelude-modules-dir nil "\\`prelude-.*\\.el\\'")))
+
+(ert-deftest prelude-modules-have-the-standard-header-and-footer ()
+  "The first line, the project URL and the last two lines of every module."
+  (dolist (module (prelude-test--modules))
+    (let ((name (concat "prelude-" module))
+          (source (prelude-test--file-string
+                   (format "modules/prelude-%s.el" module))))
+      (ert-info (name :prefix "Module: ")
+        (should (string-match-p
+                 (format "\\`;;; %s\\.el --- Emacs Prelude: .+  -\\*- lexical-binding: t; -\\*-\n"
+                         (regexp-quote name))
+                 source))
+        (should (string-match-p "^;; URL: https://github\\.com/bbatsov/prelude$" source))
+        (should (string-suffix-p (format "\n(provide '%s)\n;;; %s.el ends here\n" name name)
+                                 source))
+        ;; no double dashes in comments: GitHub's Markdown and some
+        ;; fonts turn them into something else, and they read as a tic
+        (should-not (string-match-p "^ *;.* -- " source))))))
 
 (defun prelude-test--module-pages ()
   "Return the names of the module pages of the manual."
@@ -1451,5 +1837,280 @@ Checks every row of the form <kbd>KEY</kbd> | `COMMAND` | ..."
         (should-not custom-enabled-themes)
         (prelude-test--at-time 8 (prelude-theme-sync))
         (should (equal custom-enabled-themes '(light)))))))
+
+;;; Built-in conveniences
+
+(ert-deftest prelude-turns-on-repeat-mode-and-the-context-menu ()
+  (should repeat-mode)
+  ;; M-g n n n
+  (should (eq (get 'next-error 'repeat-map) 'next-error-repeat-map))
+  (should context-menu-mode))
+
+(ert-deftest prelude-keeps-buffers-and-session-data-current ()
+  (should global-auto-revert-non-file-buffers)
+  (should (eq vc-follow-symlinks t))
+  ;; Emacs 31+
+  (when (boundp 'recentf-autosave-interval)
+    (should (eql recentf-autosave-interval 300))
+    (should (eql save-place-autosave-interval 300))
+    (should-not recentf-show-messages)))
+
+(ert-deftest prelude-pairs-delimiters-even-without-smartparens ()
+  (should global-so-long-mode)
+  (require 'prelude-programming)
+  (with-temp-buffer
+    (let ((prelude-smartparens nil))
+      (cl-letf (((symbol-function 'flyspell-prog-mode) #'ignore))
+        (prelude-prog-setup))
+      (should electric-pair-mode)
+      (should-not (bound-and-true-p smartparens-mode)))))
+
+(ert-deftest prelude-completes-only-the-commands-that-apply ()
+  "M-x leaves out what's meant for other modes."
+  (should (eq read-extended-command-predicate #'command-completion-default-include-p))
+  (require 'info)
+  (with-temp-buffer
+    (should-not (funcall read-extended-command-predicate 'Info-search-next (current-buffer)))
+    (should (funcall read-extended-command-predicate 'find-file (current-buffer)))))
+
+(ert-deftest prelude-uses-ripgrep-when-available ()
+  (if (executable-find "rg")
+      (should (eq xref-search-program 'ripgrep))
+    (should (eq xref-search-program 'grep))))
+
+;;; Smaller module fixes
+
+(defvar cargo-minor-mode)
+(defvar lsp-client-packages)
+
+(ert-deftest prelude-rust-sets-up-the-fallback-mode-too ()
+  "rust-mode gets the same setup as rust-ts-mode, but never twice."
+  (require 'prelude-rust)
+  (let ((setups 0))
+    (cl-letf (((symbol-function 'prelude-rust-setup)
+               (lambda () (setq setups (1+ setups)))))
+      (with-temp-buffer
+        (run-hooks 'rust-mode-hook)
+        (should (= setups 1)))
+      (with-temp-buffer
+        (setq major-mode 'prelude-test-rust-mode)
+        (put 'prelude-test-rust-mode 'derived-mode-parent 'rust-ts-mode)
+        (run-hooks 'rust-ts-mode-hook 'rust-mode-hook)
+        (should (= setups 2))))))
+
+(ert-deftest prelude-latex-installs-nothing-for-company ()
+  "AUCTeX completes on its own, with Company and Corfu alike."
+  (should-not (string-match-p "company-auctex"
+                              (prelude-test--file-string "modules/prelude-latex.el"))))
+
+(ert-deftest prelude-shell-and-elixir-file-patterns-match-whole-names ()
+  (require 'prelude-shell)
+  (require 'prelude-elixir)
+  (cl-flet ((mode (file) (assoc-default file auto-mode-alist #'string-match-p)))
+    (should (eq (mode "/home/me/.zprezto/runcoms/zshrc") 'sh-mode))
+    (should (eq (mode "/home/me/.zpreztorc") 'sh-mode))
+    (should-not (eq (mode "/home/me/notes/notzshrc") 'sh-mode))
+    ;; elixir-mode adds a loose pattern of its own, so this checks only
+    ;; Prelude's
+    (should (eq (mode "/code/app/mix.lock") 'prelude-treesit-elixir-ts-mode))
+    (should-not (eq (mode "/code/app/remix.lock") 'prelude-treesit-elixir-ts-mode))
+    (should-not (eq (mode "/code/app/mix.lock.orig") 'prelude-treesit-elixir-ts-mode))))
+
+(ert-deftest prelude-swift-has-a-server-for-both-lsp-clients ()
+  (require 'prelude-swift)
+  (if (eq prelude-lsp-client 'eglot)
+      (progn
+        (require 'eglot)
+        (should (assq 'swift-ts-mode eglot-server-programs)))
+    ;; lsp-mode loads it on its own
+    (require 'lsp-mode)
+    (should (memq 'lsp-sourcekit lsp-client-packages))
+    (should (package-installed-p 'lsp-sourcekit))))
+
+(ert-deftest prelude-ocaml-modes-have-a-language-server ()
+  "neocaml tells Eglot about its modes, with no help from Prelude."
+  (require 'prelude-ocaml)
+  (require 'neocaml)
+  (require 'eglot)
+  (let ((modes (flatten-tree (mapcar #'car eglot-server-programs))))
+    (should (memq 'neocaml-mode modes))
+    (should (memq 'neocaml-interface-mode modes))))
+
+;;; Built-ins instead of packages
+
+(ert-deftest prelude-leaves-the-kill-ring-and-major-mode-help-to-emacs ()
+  "M-y and C-h C-m are Emacs's own (unless a completion module rebinds M-y)."
+  (should-not (eq (key-binding (kbd "M-y")) 'browse-kill-ring))
+  (should-not (key-binding (kbd "s-y")))
+  (should (eq (lookup-key help-map (kbd "C-m")) 'view-order-manuals)))
+
+;;; What Emacs 31 does on its own
+
+(ert-deftest prelude-exchange-point-and-mark-keeps-the-region-inactive ()
+  "Swapping point and mark doesn't activate the region, unless it's active."
+  (with-temp-buffer
+    (transient-mark-mode +1)
+    (insert "one two three")
+    (set-mark 5)
+    (deactivate-mark)
+    (goto-char (point-max))
+    (call-interactively #'exchange-point-and-mark)
+    (should (= (point) 5))
+    (should (= (mark) 14))
+    (should-not (region-active-p))
+    (activate-mark)
+    (call-interactively #'exchange-point-and-mark)
+    (should (= (point) 14))
+    (should (region-active-p))))
+
+(ert-deftest prelude-c-x-shift-o-goes-back-a-window ()
+  (let ((command (key-binding (kbd "C-x O"))))
+    (should (commandp command))
+    (when (fboundp 'other-window-backward)
+      (should (eq command 'other-window-backward)))))
+
+(ert-deftest prelude-crm-indicator-only-where-emacs-has-none ()
+  (require 'prelude-vertico)
+  (should (eq (and (advice-member-p #'prelude-crm-indicator 'completing-read-multiple) t)
+              (< emacs-major-version 31))))
+
+;;; prelude-doctor
+
+(defun prelude-test--doctor-results ()
+  "Return all the results of `prelude-doctor--checks' as (STATUS TEXT)."
+  (apply #'append (mapcar #'cdr (prelude-doctor--checks))))
+
+(ert-deftest prelude-doctor-reports-missing-grammars-and-servers ()
+  (require 'eglot)
+  (let ((prelude-treesit--languages '((prelude-test-lang . prelude-test-ts-mode)))
+        (eglot-server-programs '((prelude-test-ts-mode "prelude-test-no-such-server")))
+        (prelude-lsp-client 'eglot))
+    (cl-letf (((symbol-function 'treesit-language-available-p) #'ignore))
+      (let ((results (prelude-test--doctor-results)))
+        (when (prelude-treesit--supported-p)
+          (should (seq-find (lambda (result)
+                              (and (eq (car result) 'problem)
+                                   (string-prefix-p "prelude-test-lang: no tree-sitter grammar"
+                                                    (cadr result))))
+                            results)))
+        ;; editing works without a server, so that's only a note
+        (should (seq-find (lambda (result)
+                            (and (eq (car result) 'note)
+                                 (string-match-p "prelude-test-lang: no language server.*prelude-test-no-such-server"
+                                                 (cadr result))))
+                          results))))))
+
+(ert-deftest prelude-doctor-reports-conflicts-and-new-modules ()
+  (let ((prelude-conflicting-modules '((prelude-core prelude-ui)))
+        (prelude-modules-file (make-temp-file "prelude-modules" nil ".el"
+                                              "(require 'prelude-c)\n;; (require 'prelude-go)\n")))
+    (unwind-protect
+        (let* ((results (prelude-test--doctor-results))
+               (new (seq-find (lambda (result)
+                                (string-prefix-p "modules added since" (cadr result)))
+                              results)))
+          (should (member '(problem "these modules do the same job, keep only one: prelude-core prelude-ui")
+                          results))
+          (should new)
+          (should (string-match-p "prelude-vertico" (cadr new)))
+          ;; mentioned in the file, enabled or not
+          (should-not (string-match-p "prelude-c\\b\\|prelude-go\\b" (cadr new))))
+      (delete-file prelude-modules-file))))
+
+(ert-deftest prelude-doctor-reports-obsolete-hooks-in-use ()
+  (require 'prelude-ruby)
+  (add-hook 'prelude-ruby-mode-hook #'ignore)
+  (unwind-protect
+      (should (member '(note "prelude-ruby-mode-hook is obsolete, use \u2018ruby-mode-hook\u2019 and \u2018ruby-ts-mode-hook\u2019 instead.")
+                      (let ((text-quoting-style 'curve))
+                        (prelude-test--doctor-results))))
+    (remove-hook 'prelude-ruby-mode-hook #'ignore))
+  ;; an empty hook is no longer in use
+  (should-not (memq 'prelude-ruby-mode-hook (prelude-doctor--obsolete-variables)))
+  ;; and an alias has the value of the variable it stands for
+  (defvar prelude-test--new-option t)
+  (define-obsolete-variable-alias 'prelude-test--old-option 'prelude-test--new-option "2.2.0")
+  (should-not (memq 'prelude-test--old-option (prelude-doctor--obsolete-variables))))
+
+(ert-deftest prelude-doctor-reports-only-what-git-says-on-stdout ()
+  (let ((prelude-dir (make-temp-file "prelude-doctor" t)))
+    (unwind-protect
+        (progn
+          ;; a broken repository: git complains on stderr
+          (write-region "" nil (expand-file-name ".git" prelude-dir))
+          (should-not (prelude-doctor--version)))
+      (delete-directory prelude-dir t))))
+
+(ert-deftest prelude-doctor-shows-its-report-in-a-buffer ()
+  (save-window-excursion
+    (prelude-doctor)
+    (with-current-buffer prelude-doctor-buffer-name
+      (should (equal default-directory prelude-dir)))
+    (with-current-buffer prelude-doctor-buffer-name
+      (should (derived-mode-p 'special-mode))
+      (should (string-match-p (regexp-quote (format "Emacs %s" emacs-version)) (buffer-string)))
+      (should (string-match-p "^Programs$" (buffer-string)))
+      ;; g checks again
+      (let ((inhibit-read-only t))
+        (erase-buffer))
+      (revert-buffer)
+      (should (string-match-p "^Prelude Doctor" (buffer-string))))
+    (kill-buffer prelude-doctor-buffer-name)))
+
+;;; ERC
+
+(defvar erc-kill-buffer-on-part)
+(defvar erc-modules)
+
+(ert-deftest prelude-erc-loads-erc-only-when-used ()
+  (let ((erc-was-loaded (featurep 'erc)))
+    (require 'prelude-erc)
+    (unless erc-was-loaded
+      (should-not (featurep 'erc))))
+  (should (equal (eval (car (get 'prelude-erc-servers 'standard-value)) t)
+                 '("irc.libera.chat")))
+  (require 'erc)
+  (should erc-kill-buffer-on-part)
+  (should (memq 'truncate erc-modules)))
+
+(defvar erc-autoaway-idle-seconds)
+
+(ert-deftest prelude-erc-sets-options-before-erc-loads ()
+  "So that personal config, loaded after the modules, has the last word.
+Setting them once ERC loads would override what the user set."
+  (require 'prelude-erc)
+  (unless (featurep 'erc-autoaway)
+    (should (eql (default-value 'erc-autoaway-idle-seconds) 600))))
+
+(ert-deftest prelude-erc-keeps-the-old-names-working ()
+  (require 'prelude-erc)
+  (should (eq (indirect-variable 'my-fav-irc) 'prelude-erc-servers))
+  (should (eq (indirect-variable 'bye-irc-message) 'prelude-erc-quit-message))
+  (should (eq (indirect-function 'start-irc) (indirect-function 'prelude-erc-start)))
+  (should (eq (indirect-function 'stop-irc) (indirect-function 'prelude-erc-stop)))
+  ;; that one was in ERC's namespace, and unused
+  (should-not (fboundp 'erc-notify-allowed-p)))
+
+;;; Literate programming
+
+(defvar org-babel-load-languages)
+(defvar org-confirm-babel-evaluate)
+
+(ert-deftest prelude-literate-programming-sets-up-babel-when-org-loads ()
+  "And leaves Org's question before running code alone."
+  ;; (installing the packages, as CI does on its first run, loads Org)
+  (let ((org-was-loaded (or (featurep 'org)
+                            (not (package-installed-p 'ob-async)))))
+    (require 'prelude-literate-programming)
+    (unless org-was-loaded
+      (should-not (featurep 'org))))
+  (require 'org)
+  (dolist (lang '(python shell js deno))
+    (should (alist-get lang org-babel-load-languages)))
+  ;; the languages of other modules stay
+  (should (alist-get 'emacs-lisp org-babel-load-languages))
+  (should (eq (default-value 'org-confirm-babel-evaluate) t))
+  (should (featurep 'ob-async))
+  (should-not (boundp 'org-babel-language-list)))
 
 ;;; prelude-test.el ends here

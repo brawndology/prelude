@@ -166,9 +166,23 @@ create a file in `personal/`, let's call this one `config-go.el`, and
 add the following to it.
 
 ```emacs-lisp
-(add-hook 'prelude-go-mode-hook
-          (lambda ()
-            (setq tab-width 2)))
+(defun my-go-setup ()
+  (setq tab-width 2))
+
+(add-hook 'go-mode-hook #'my-go-setup)
+(add-hook 'go-ts-mode-hook #'my-go-setup)
+```
+
+That's the hook of `go-mode` and the hook of `go-ts-mode`, which Prelude
+uses when the Go grammar is installed. Prelude sets up Go buffers from
+the same hooks, with `prelude-go-setup`, and that runs before the
+functions you add to them, so yours have the last word. To do without
+Prelude's setup of a mode altogether, remove its function from the
+hooks:
+
+```emacs-lisp
+(remove-hook 'go-mode-hook #'prelude-go-setup)
+(remove-hook 'go-ts-mode-hook #'prelude-go-setup)
 ```
 
 ### General Tips
@@ -252,7 +266,9 @@ Option | Set it in | Default | What it controls
 Some settings have to be in place before the package system and the first frame are set up (e.g.
 `default-frame-alist` tweaks). Put those in `personal/early-init.el` and Prelude's own `early-init.el`
 will load it after its own settings, so you can also override those. The file isn't loaded
-again together with the rest of `personal/`.
+again together with the rest of `personal/`. As it's Prelude's `early-init.el` that loads it, it
+only works when Prelude's directory is your Emacs directory, not when you load Prelude's `init.el`
+from a config of your own (e.g. after installing Prelude with `-i`, or for all users).
 
 ### Fonts
 

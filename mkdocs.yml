@@ -7,9 +7,11 @@ nav:
 - Installation: installation.md
 - Getting Started: getting-started.md
 - Usage: usage.md
+- Differences from Stock Emacs: differences.md
 - Configuration: configuration.md
 - Modules:
     - Overview: modules/index.md
+    - Writing a Module: modules/writing.md
     - Foundation Modules:
         - Programming: modules/programming.md
         - Lisp Base: modules/lisp.md

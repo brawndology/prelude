@@ -54,6 +54,10 @@
 ;; enable smooth pixel scrolling on graphical displays
 (pixel-scroll-precision-mode t)
 
+;; a right click brings up a menu for the thing that was clicked,
+;; instead of extending the region
+(context-menu-mode +1)
+
 ;; mode line settings
 (line-number-mode t)
 (column-number-mode t)
@@ -65,6 +69,10 @@
 
 ;; enable y/n answers
 (setq use-short-answers t)
+
+;; leave out the commands that are meant for other modes when
+;; completing M-x (e.g. Dired's commands outside of Dired)
+(setq read-extended-command-predicate #'command-completion-default-include-p)
 
 ;; more useful frame title, that show either a file or a
 ;; buffer name (if the buffer isn't visiting a file)

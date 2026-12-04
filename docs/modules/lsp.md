@@ -30,8 +30,10 @@ It uses standard Emacs facilities (xref, eldoc, flymake,
 completion-at-point) rather than introducing its own UI.
 
 Prelude configures eglot to shut down language servers
-automatically when the last project buffer is closed and
-extends xref navigation across the whole project.
+automatically when the last project buffer is closed, and to keep
+managing the files outside of the project that xref takes you to
+(e.g. the source of a library), so you can keep jumping around from
+there.
 
 Here's a Go buffer with `gopls` attached. The candidates in the
 completion popup come from the language server, and so does the
@@ -60,16 +62,16 @@ Standard Emacs bindings that work with eglot:
 - <kbd>M-?</kbd> - find references (xref)
 - <kbd>C-h .</kbd> - documentation at point (eldoc)
 
-Prelude additions under the <kbd>C-c C-l</kbd> prefix:
+Prelude additions under the <kbd>C-c L</kbd> prefix:
 
 <!-- markdownlint-disable MD013 -->
 
 | Key | Command | Description |
 | --- | ------- | ----------- |
-| <kbd>C-c C-l r</kbd> | `eglot-rename` | Rename symbol |
-| <kbd>C-c C-l e</kbd> | `eglot-code-actions` | Code actions |
-| <kbd>C-c C-l f</kbd> | `eglot-format-buffer` | Format buffer |
-| <kbd>C-c C-l o</kbd> | `eglot-code-action-organize-imports` | Organize imports |
+| <kbd>C-c L r</kbd> | `eglot-rename` | Rename symbol |
+| <kbd>C-c L e</kbd> | `eglot-code-actions` | Code actions |
+| <kbd>C-c L f</kbd> | `eglot-format-buffer` | Format buffer |
+| <kbd>C-c L o</kbd> | `eglot-code-action-organize-imports` | Organize imports |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -82,23 +84,23 @@ When `prelude-lsp-client` is set to `lsp-mode`, the
 
 ### lsp-mode Key Bindings
 
-All lsp-mode key bindings use the <kbd>C-c C-l</kbd> prefix:
+All lsp-mode key bindings use the <kbd>C-c L</kbd> prefix:
 
 <!-- markdownlint-disable MD013 -->
 
 | Key | Command | Description |
 | --- | ------- | ----------- |
-| <kbd>C-c C-l .</kbd> | `lsp-ui-peek-find-definitions` | Peek at definition |
-| <kbd>C-c C-l ?</kbd> | `lsp-ui-peek-find-references` | Peek at references |
-| <kbd>C-c C-l r</kbd> | `lsp-rename` | Rename symbol |
-| <kbd>C-c C-l x</kbd> | `lsp-workspace-restart` | Restart workspace |
-| <kbd>C-c C-l w</kbd> | `lsp-ui-peek-find-workspace-symbol` | Find symbol |
-| <kbd>C-c C-l i</kbd> | `lsp-ui-peek-find-implementation` | Find implementation |
-| <kbd>C-c C-l d</kbd> | `lsp-describe-thing-at-point` | Describe at point |
-| <kbd>C-c C-l e</kbd> | `lsp-execute-code-action` | Code action |
-| <kbd>C-c C-l f</kbd> | `lsp-format-buffer` | Format buffer |
-| <kbd>C-c C-l o</kbd> | `lsp-organize-imports` | Organize imports |
-| <kbd>C-c C-l m</kbd> | `lsp-ui-imenu` | LSP imenu |
+| <kbd>C-c L .</kbd> | `lsp-ui-peek-find-definitions` | Peek at definition |
+| <kbd>C-c L ?</kbd> | `lsp-ui-peek-find-references` | Peek at references |
+| <kbd>C-c L r</kbd> | `lsp-rename` | Rename symbol |
+| <kbd>C-c L x</kbd> | `lsp-workspace-restart` | Restart workspace |
+| <kbd>C-c L w</kbd> | `lsp-ui-peek-find-workspace-symbol` | Find symbol |
+| <kbd>C-c L i</kbd> | `lsp-ui-peek-find-implementation` | Find implementation |
+| <kbd>C-c L d</kbd> | `lsp-describe-thing-at-point` | Describe at point |
+| <kbd>C-c L e</kbd> | `lsp-execute-code-action` | Code action |
+| <kbd>C-c L f</kbd> | `lsp-format-buffer` | Format buffer |
+| <kbd>C-c L o</kbd> | `lsp-organize-imports` | Organize imports |
+| <kbd>C-c L m</kbd> | `lsp-ui-imenu` | LSP imenu |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -113,7 +115,7 @@ file of that kind:
 [Prelude] No language server for ‘zig-mode’ buffers: ‘zls’ isn't installed
 ```
 
-Once the server is installed, run `M-x eglot` (or reopen the file).
+Once the server is installed, run <kbd>M-x eglot</kbd> (or reopen the file).
 Common examples:
 
 - **Go**: `gopls` (`go install golang.org/x/tools/gopls@latest`)
